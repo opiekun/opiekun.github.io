@@ -15,7 +15,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Compara o commit de opiek95 com o que está no ar; execução manual sempre publica.
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.versao.outputs.sha }}
+      publicar: ${{ steps.versao.outputs.publicar }}
+    steps:
+      - id: versao
+        env:
+          EVENTO: ${{ github.event_name }}
+        run: |
+          sha=$(git ls-remote https://github.com/opiekun/opiek95 refs/heads/main | cut -f1)
+          test -n "$sha"
+          # Se a consulta falhar, publica: o pior caso é o comportamento antigo.
+          publicado=$(curl -fsSL --max-time 20 https://opiekun.github.io/versao-publicada.txt || true)
+          publicar=true
+          if [ "$EVENTO" != workflow_dispatch ] && [ "$publicado" = "$sha" ]; then publicar=false; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "publicar=$publicar" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: verificar
+    if: needs.verificar.outputs.publicar == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -24,12 +47,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: opiekun/opiek95
-          ref: main
+          ref: ${{ needs.verificar.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - uses: actions/configure-pages@v5
       - run: PAGES_BASE_PATH=/ npm run build:pages
+      - run: echo "${{ needs.verificar.outputs.sha }}" > .pages/versao-publicada.txt
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .pages
